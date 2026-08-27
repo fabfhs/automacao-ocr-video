@@ -26,9 +26,13 @@ class DownloaderApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Gerenciador de Downloads TURBO - TV & Edição")
-        self.root.geometry("900x600")
+        self.root.geometry("950x600")
 
         self.db = carregar_banco()
+
+        # Caminhos Padrão
+        self.pasta_saida = tk.StringVar(value=r"D:\Videos_TV")
+        self.pasta_prints = r"D:\Prints_Fabricio"
 
         # --- CONFIGURAÇÃO DA INTERFACE ---
         frame_top = tk.Frame(root, pady=10, padx=10)
@@ -41,7 +45,7 @@ class DownloaderApp:
         tk.Button(frame_top, text="Adicionar à Lista", bg="blue", fg="white", command=self.iniciar_adicao).pack(
             side="left")
 
-        # Contadores de Resumo (O que você pediu!)
+        # Contadores de Resumo
         frame_resumo = tk.Frame(root, pady=5, padx=10)
         frame_resumo.pack(fill="x")
 
@@ -50,6 +54,10 @@ class DownloaderApp:
 
         self.lbl_baixados = tk.Label(frame_resumo, text="Baixados: 0", font=("Arial", 9, "bold"), fg="green")
         self.lbl_baixados.pack(side="left", padx=10)
+
+        # Novo contador para os Prints!
+        self.lbl_analisados = tk.Label(frame_resumo, text="Já Analisados: 0", font=("Arial", 9, "bold"), fg="purple")
+        self.lbl_analisados.pack(side="left", padx=10)
 
         self.lbl_pendentes = tk.Label(frame_resumo, text="Pendentes: 0", font=("Arial", 9, "bold"), fg="orange")
         self.lbl_pendentes.pack(side="left", padx=10)
@@ -69,15 +77,13 @@ class DownloaderApp:
 
         self.tabela.column("id", width=100, anchor="center")
         self.tabela.column("titulo", width=500)
-        self.tabela.column("status", width=150, anchor="center")
+        self.tabela.column("status", width=200, anchor="center")
         self.tabela.pack(fill="both", expand=True)
 
         # Botões de Ação Inferiores
         frame_bottom = tk.Frame(root, pady=10, padx=10)
         frame_bottom.pack(fill="x")
 
-        # Configurado para o HD Artemis como você prefere
-        self.pasta_saida = tk.StringVar(value=r"D:\Videos_TV")
         tk.Label(frame_bottom, text="Salvar em:").pack(side="left")
         tk.Entry(frame_bottom, textvariable=self.pasta_saida, state="readonly", width=30).pack(side="left", padx=5)
         tk.Button(frame_bottom, text="Mudar Pasta", command=self.escolher_pasta).pack(side="left")
@@ -87,7 +93,6 @@ class DownloaderApp:
                                                                                                          padx=5)
         tk.Button(frame_bottom, text="Remover Selecionado", command=self.remover_selecionado).pack(side="right", padx=5)
 
-        # Botão Novo: Reprocessar Erros!
         tk.Button(frame_bottom, text="Tentar Erros Novamente", command=self.reprocessar_erros, bg="orange",
                   fg="black").pack(side="right", padx=15)
 
@@ -97,14 +102,29 @@ class DownloaderApp:
 
         self.atualizar_tabela()
 
+    def obter_ids_ja_analisados(self):
+        # Varre a pasta de prints e extrai o ID de dentro dos colchetes [ ]
+        ids_impressos = set()
+        if os.path.exists(self.pasta_prints):
+            for arquivo in os.listdir(self.pasta_prints):
+                if arquivo.lower().endswith(('.jpg', '.png')):
+                    # A mágica do regex: procura o que está entre [ e ]
+                    match = re.search(r'\[(.*?)\]', arquivo)
+                    if match:
+                        ids_impressos.add(match.group(1))
+        return ids_impressos
+
     def atualizar_contadores(self):
         total = len(self.db)
         baixados = sum(1 for v in self.db.values() if v['status'] == 'Baixado')
         erros = sum(1 for v in self.db.values() if v['status'] == 'Erro')
-        pendentes = total - baixados - erros
+        analisados = sum(1 for v in self.db.values() if 'Print OK' in v['status'])
+
+        pendentes = total - baixados - erros - analisados
 
         self.lbl_total.config(text=f"Total: {total}")
         self.lbl_baixados.config(text=f"Baixados: {baixados}")
+        self.lbl_analisados.config(text=f"Já Analisados: {analisados}")
         self.lbl_pendentes.config(text=f"Pendentes: {pendentes}")
         self.lbl_erros.config(text=f"Erros: {erros}")
 
@@ -141,6 +161,9 @@ class DownloaderApp:
                 info = ydl.extract_info(url, download=False)
                 videos = info['entries'] if 'entries' in info else [info]
 
+                # Lê a pasta D:\Prints_Fabricio antes de adicionar os vídeos
+                ids_impressos = self.obter_ids_ja_analisados()
+
                 novos = 0
                 for video in videos:
                     if not video: continue
@@ -148,12 +171,18 @@ class DownloaderApp:
                     titulo = video.get('title', 'Sem título')
 
                     if v_id and v_id not in self.db:
+                        # Cruza a informação da playlist com o que já foi achado pelo Caçador
+                        if v_id in ids_impressos:
+                            status_inicial = 'Já Analisado (Print OK)'
+                        else:
+                            status_inicial = 'Pendente'
+                            novos += 1
+
                         self.db[v_id] = {
                             'url': video.get('url', f"https://www.youtube.com/watch?v={v_id}"),
                             'titulo': titulo,
-                            'status': 'Pendente'
+                            'status': status_inicial
                         }
-                        novos += 1
 
                 salvar_banco(self.db)
                 self.root.after(0, self.atualizar_tabela)
@@ -176,7 +205,6 @@ class DownloaderApp:
             self.atualizar_tabela()
 
     def reprocessar_erros(self):
-        # Transforma os "Erros" em "Pendentes" novamente
         mudou = False
         for v_id, info in self.db.items():
             if info['status'] == 'Erro':
@@ -217,9 +245,6 @@ class DownloaderApp:
                         self.db[v_id]['status'] = texto
                         self.root.after(0, lambda vid=v_id, st=texto: self.tabela.set(vid, "status", st))
 
-            # MODO TURBO ATIVADO
-            # 'concurrent_fragment_downloads': 10 -> Abre 10 conexões com o YouTube ao invés de 1
-            # 'format': 'bv/b' -> Puxa o formato mais rápido (mesmo que seja .webm) e evita erros de "not available"
             ydl_opts = {
                 'format': 'bv/b',
                 'outtmpl': os.path.join(pasta, '%(title)s [%(id)s].%(ext)s'),

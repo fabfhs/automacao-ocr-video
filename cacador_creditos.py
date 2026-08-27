@@ -38,10 +38,11 @@ class CacadorCreditosApp:
         self.db = carregar_banco()
         self.imagem_atual = None
 
-        # Variáveis de Caminho
+        # Variáveis de Caminho e Configuração
         self.pasta_entrada = tk.StringVar(value=r"D:\Videos_TV")
         self.pasta_saida = tk.StringVar(value=r"D:\Prints_Fabricio")
         self.reanalisar_var = tk.BooleanVar(value=False)
+        self.qualidade_var = tk.StringVar(value="50%")  # Qualidade Padrão
 
         # --- CRIANDO AS ABAS ---
         self.notebook = ttk.Notebook(root)
@@ -76,9 +77,20 @@ class CacadorCreditosApp:
         tk.Button(frame_pastas, text="Mudar", command=lambda: self.escolher_pasta(self.pasta_saida)).grid(row=1,
                                                                                                           column=2)
 
-        tk.Checkbutton(frame_pastas, text="Forçar re-análise de vídeos já marcados como 'Analisado'",
-                       variable=self.reanalisar_var).grid(row=2, column=0, columnspan=3, sticky="w", pady=5)
+        # Nova linha de opções com Qualidade e Forçar Análise
+        frame_opcoes = tk.Frame(self.aba_esteira)
+        frame_opcoes.pack(fill="x", pady=5)
 
+        tk.Checkbutton(frame_opcoes, text="Forçar re-análise de vídeos já marcados como 'Analisado'",
+                       variable=self.reanalisar_var).pack(side="left", padx=5)
+
+        tk.Label(frame_opcoes, text="Qualidade OCR (Velocidade):", font=("Arial", 9, "bold")).pack(side="left",
+                                                                                                   padx=(20, 5))
+        combo_qual = ttk.Combobox(frame_opcoes, textvariable=self.qualidade_var, values=["25%", "50%", "75%", "100%"],
+                                  state="readonly", width=8)
+        combo_qual.pack(side="left")
+
+        # Painel Central
         frame_central = tk.Frame(self.aba_esteira)
         frame_central.pack(fill="both", expand=True, pady=5)
 
@@ -87,8 +99,11 @@ class CacadorCreditosApp:
 
         colunas = ("video", "status")
         self.tabela = ttk.Treeview(frame_tabela, columns=colunas, show="headings", height=8)
-        self.tabela.heading("video", text="Nome do Vídeo")
-        self.tabela.heading("status", text="Tag de Status")
+
+        # MÁGICA DA ORDENAÇÃO NOS CABEÇALHOS
+        self.tabela.heading("video", text="Nome do Vídeo ↕", command=lambda: self.ordenar_coluna("video", False))
+        self.tabela.heading("status", text="Tag de Status ↕", command=lambda: self.ordenar_coluna("status", False))
+
         self.tabela.column("video", width=300)
         self.tabela.column("status", width=350)
         self.tabela.pack(fill="both", expand=True)
@@ -108,6 +123,18 @@ class CacadorCreditosApp:
         self.log_text = scrolledtext.ScrolledText(self.aba_esteira, height=8, bg="black", fg="lightgreen",
                                                   font=("Consolas", 9))
         self.log_text.pack(fill="both", expand=True)
+
+    def ordenar_coluna(self, col, reverse):
+        # Puxa tudo que está na tabela e organiza alfabeticamente
+        l = [(self.tabela.set(k, col), k) for k in self.tabela.get_children('')]
+        l.sort(reverse=reverse)
+
+        # Move os itens na interface
+        for index, (val, k) in enumerate(l):
+            self.tabela.move(k, '', index)
+
+        # Troca a direção (Crescente <-> Decrescente) pro próximo clique
+        self.tabela.heading(col, command=lambda: self.ordenar_coluna(col, not reverse))
 
     def construir_aba_insights(self):
         tk.Label(self.aba_insights, text="Métricas de Desempenho do Robô", font=("Arial", 16, "bold")).pack(pady=20)
@@ -214,6 +241,10 @@ class CacadorCreditosApp:
         saida = self.pasta_saida.get()
         os.makedirs(saida, exist_ok=True)
 
+        # Pega a % da interface e transforma em fator matemático (Ex: "50%" vira 0.5)
+        fator_str = self.qualidade_var.get().replace("%", "")
+        fator_qualidade = int(fator_str) / 100.0
+
         formatos = ('.mp4', '.mkv', '.avi', '.mov', '.ts', '.webm')
         videos = [v for v in os.listdir(entrada) if v.lower().endswith(formatos)]
 
@@ -222,7 +253,7 @@ class CacadorCreditosApp:
             self.root.after(0, lambda: self.btn_iniciar.config(state="normal", text="🚀 INICIAR CAÇADA"))
             return
 
-        self.log(f"\n🎬 Iniciando lote.")
+        self.log(f"\n🎬 Iniciando lote (Qualidade OCR: {self.qualidade_var.get()}).")
         for nome_video in videos:
             status_atual = self.db[nome_video].get("status", "")
             if "Analisado" in status_atual and not self.reanalisar_var.get():
@@ -253,7 +284,7 @@ class CacadorCreditosApp:
                 self.root.after(0, self.atualizar_imagem_interface, frame_inicial)
 
             segundo_atual = 0
-            intervalo_pulo = 2  # Pulo original mantido
+            intervalo_pulo = 2
             qtd_encontrados = 0
             ultima_porcentagem = -1
             ultimo_frame_sucesso = None
@@ -271,12 +302,15 @@ class CacadorCreditosApp:
 
                 pedaco_tela = frame[y_inicio:y_fim, x_inicio:x_fim]
 
-                # Redução de 50% exata na largura e altura para o OCR processar mais rápido
-                largura_reduzida = int(pedaco_tela.shape[1] * 0.5)
-                altura_reduzida = int(pedaco_tela.shape[0] * 0.5)
-                pedaco_tela_reduzido = cv2.resize(pedaco_tela, (largura_reduzida, altura_reduzida))
+                # APLICA A REDUÇÃO ESCOLHIDA NA INTERFACE
+                if fator_qualidade < 1.0:
+                    largura_red = int(pedaco_tela.shape[1] * fator_qualidade)
+                    altura_red = int(pedaco_tela.shape[0] * fator_qualidade)
+                    pedaco_tela_ocr = cv2.resize(pedaco_tela, (largura_red, altura_red))
+                else:
+                    pedaco_tela_ocr = pedaco_tela
 
-                cinza = cv2.cvtColor(pedaco_tela_reduzido, cv2.COLOR_BGR2GRAY)
+                cinza = cv2.cvtColor(pedaco_tela_ocr, cv2.COLOR_BGR2GRAY)
                 _, imagem_filtrada = cv2.threshold(cinza, 200, 255, cv2.THRESH_BINARY)
 
                 texto = pytesseract.image_to_string(imagem_filtrada, config='--psm 6').lower()
@@ -289,6 +323,7 @@ class CacadorCreditosApp:
                         nome_print = f"Print_{nome_video.split('.')[0]}_{tempo_fmt}.jpg"
                         caminho_print = os.path.join(saida, nome_print)
 
+                        # SALVA SEMPRE O FRAME ORIGINAL 100%
                         cv2.imwrite(caminho_print, frame)
                         qtd_encontrados += 1
                         ultimo_frame_sucesso = frame.copy()
@@ -296,7 +331,7 @@ class CacadorCreditosApp:
                         self.log(f"   ✅ ACHEI O {qtd_encontrados}º! Salvo em {tempo_fmt}")
                         self.root.after(0, self.atualizar_imagem_interface, ultimo_frame_sucesso)
 
-                        segundo_atual += 5  # Pulo pós-acerto original mantido
+                        segundo_atual += 5
                         continue
 
                 segundo_atual += intervalo_pulo
