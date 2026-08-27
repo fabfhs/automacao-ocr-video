@@ -1,0 +1,21 @@
+# Ignorar ambiente virtual
+.venv/
+venv/
+__pycache__/
+
+# Ignorar vídeos e imagens brutas
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.ts
+*.webm
+*.part
+*.ytdl
+*.jpg
+*.png
+
+# Ignorar os bancos de dados locais e logs
+banco_cacador.json
+banco_videos.json
+historico_logs_cacador.txt
