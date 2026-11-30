@@ -19,3 +19,6 @@ __pycache__/
 banco_cacador.json
 banco_videos.json
 historico_logs_cacador.txt
+
+# Configurações locais do PyCharm
+.idea/
